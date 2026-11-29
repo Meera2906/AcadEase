@@ -1,4 +1,5 @@
 import { Routes, Route, Navigate } from "react-router-dom";
+import Landing from "./pages/Landing.jsx";
 import Login from "./pages/Login.jsx";
 import StudentDashboard from "./pages/student/Dashboard.jsx";
 import StudentAttendance from "./pages/student/Attendance.jsx";
@@ -47,7 +48,7 @@ import ProtectedRoute from "./routes/ProtectedRoute.jsx";
 export default function App() {
   return (
     <Routes>
-      <Route path="/" element={<Navigate to="/login" replace />} />
+      <Route path="/" element={<Landing />} />
       <Route path="/login" element={<Login />} />
 
       {/* Public — no auth required */}
