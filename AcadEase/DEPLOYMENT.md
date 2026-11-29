@@ -37,7 +37,7 @@ Also lost on each deploy, and worth knowing:
 | `secure-storage/admission-docs/` | Encrypted admission documents | Documents must be re-uploaded |
 | `storage/study-materials`, `resumes`, `results` | Uploads | Re-upload |
 
-For a demo, redeploy *before* you generate the data you plan to show, not after.
+If you load sample data, redeploy *before* generating it, not after.
 For anything real, attach a Render Disk (any paid instance) mounted at
 `/opt/render/project/src/AcadEase/apps/api` — or move file storage to S3/R2.
 
@@ -46,7 +46,7 @@ For anything real, attach a Render Disk (any paid instance) mounted at
 Free Render instances spin down when idle and take **30–60 seconds** to wake.
 The first request after a quiet period will look like the app is broken.
 
-Before a demo, open `https://<your-api>.onrender.com/health` and wait for it to
+After a quiet period, open `https://<your-api>.onrender.com/health` and wait for it to
 answer. Keep the tab open. (An uptime pinger every 10 minutes also works, but it
 burns your monthly free hours.)
 
@@ -312,7 +312,7 @@ Then in the browser:
 
 ## 11. Hardening before this carries real student data
 
-Free-tier shortcuts that are fine for a demo and not fine in production:
+Free-tier shortcuts that are fine for a portfolio deployment and not fine in production:
 
 - **Attach persistent storage** (Render Disk, or S3/R2) for certificates and
   admission documents.

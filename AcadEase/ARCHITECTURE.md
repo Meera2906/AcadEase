@@ -27,7 +27,7 @@ maps directly to the priority tiers in `AcadEase_PRD.docx` Section 4.
 | Certificate PDF + QR + HMAC anti-spoofing | `utils/certificate.js` | ✅ |
 | Notification pipeline (in-app) | `utils/notify.js` | ✅ in-app · ⬜ Web Push / email wiring (VAPID + Nodemailer creds needed) |
 | Auth routes (login, TOTP, refresh, logout, password reset) | `routes/authRoutes.js` | ✅ |
-| Attendance (mark, summary, analytics, OD flow) | `routes/attendanceRoutes.js` | ✅ — **this is the demo centrepiece**, fully wired including the absent-notification trigger |
+| Attendance (mark, summary, analytics, OD flow) | `routes/attendanceRoutes.js` | ✅ — fully wired, including the absent-notification trigger |
 | Assessments, marks, leaderboard, results | `routes/assessmentRoutes.js` | ✅ |
 | Certificates (request → approve → PDF/QR → verify → revoke) | `routes/certificateRoutes.js` | ✅ |
 | Grievances | `routes/grievanceRoutes.js` | ✅ (basic MVP scope per PRD §5.5 — no SLA/escalation, that's Phase 2) |
@@ -41,13 +41,13 @@ maps directly to the priority tiers in `AcadEase_PRD.docx` Section 4.
 | Legibility / clarity gate (dimensions, DPI, JPEG quantisation, blank pages) | `utils/imageInspect.js` | ✅ |
 | Course eligibility rules (B.Ed / M.Ed, reserved-category rates) | `utils/eligibility.js` | ✅ |
 | **Document identity + manual-verification guidance** (TN board keyword signatures, per-issuer portals) | `utils/tnDocuments.js` | ✅ unit-tested in `test/tnDocuments.test.js` |
-| **Admission verification** (bulk import → hash + rule flags → university bulk approval → TNTEU bulk approval → enrol) | `routes/admissionRoutes.js`, `controllers/admissionController.js` | ✅ — **this is now the demo centrepiece** |
+| **Admission verification** (bulk import → hash + rule flags → university bulk approval → TNTEU bulk approval → enrol) | `routes/admissionRoutes.js`, `controllers/admissionController.js` | ✅ — the core feature |
 | **Bulk-approval gate** (clean / needs-a-look / suspect; at-approval re-hash and duplicate re-check) | `utils/reviewGate.js` | ✅ unit-tested in `test/reviewGate.test.js`, end-to-end in `e2e-twostage.mjs` |
 | Admission rules (required-document checklist, deterministic flags, derived applicant status) | `utils/admissionRules.js` | ✅ unit-tested in `test/admissionRules.test.js` |
 | Assistive field pre-fill from document text | `utils/documentExtract.js`, `utils/pdfText.js` | ✅ — pattern-matching only, never a decision |
 | CSV reader (quoted fields, per-row line numbers) | `utils/csv.js` | ✅ |
 | Seed script | `seed/seed.js` | ✅ matches PRD §9 exactly |
-| Admission demo package generator | `seed/seedAdmissions.js` | ✅ writes `demo-data/` with planted flaws |
+| Admission demo package generator | `seed/seedAdmissions.js` | ✅ writes `demo-data/` with deliberately planted flaws |
 | End-to-end flow check (49 assertions, real Mongo + HTTP) | `e2e-admissions.mjs` | ✅ |
 
 ### Admission verification — design notes
@@ -156,7 +156,7 @@ Envelope encryption, in `utils/documentCrypto.js`:
 Nothing returns fake/mock data — it's all real Mongoose queries against
 whatever's in your MongoDB.
 
-### Known gaps to close before demo day
+### Known gaps
 
 1. **File uploads** (OD supporting docs, grievance attachments) — models have
    the fields (`supportingDocPath`, `attachmentPath`) but no `multer` upload
@@ -167,8 +167,7 @@ whatever's in your MongoDB.
    not yet created).
 3. **Email** — Nodemailer is a dependency but not yet called anywhere. Wire
    it into `certificate_ready` notifications and `forgotPassword`.
-4. **`totpSecret` is stored in plaintext** in `User` — fine for a hackathon
-   demo, but encrypt at rest (e.g. `crypto` AES) before treating this as
+4. **`totpSecret` is stored in plaintext** in `User` — encrypt at rest (e.g. `crypto` AES) before treating this as
    production-ready.
 
 ---
@@ -231,7 +230,7 @@ Tailwind classes, to keep the "calm government-utility" look consistent.
    and `GET /api/marks/student/:studentId`
 4. **Certificate request + admin approval** — `POST /api/certificates/request`,
    admin screen against `GET /api/certificates/requests`
-5. **Public verify page** — small unauthenticated route, big demo payoff
+5. **Public verify page** — small unauthenticated route
 6. **Grievance submit/track** — student + admin screens
 7. **Admin dashboard widgets** — `GET /api/admin/dashboard` returns all
    widget data in one call already

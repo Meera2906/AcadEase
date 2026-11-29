@@ -100,11 +100,11 @@ app.use(morgan(process.env.NODE_ENV === "production" ? "combined" : "dev"));
 // Basic brute-force guard on auth endpoints (PRD 5.1.2 lockout policy is the
 // per-account version of this; this is the per-IP network-level version).
 //
-// `skipSuccessfulRequests` is what makes this usable in a room. Several people
-// demonstrating different roles from the same venue WiFi share one public IP,
+// `skipSuccessfulRequests` is what makes this usable in a room. Several users
+// behind the same office or campus network share one public IP,
 // and every silent token refresh also lands on /api/auth — counting those, a
-// handful of laptops could exhaust a 50-request budget and lock the whole room
-// out mid-presentation. Only *failed* attempts count now, which is what a
+// handful of users could exhaust a 50-request budget and lock the whole group
+// out of the app. Only *failed* attempts count now, which is what a
 // brute-force guard is actually for, and per-account lockout after 5 failures
 // (authController) remains the real protection.
 const authLimiter = rateLimit({

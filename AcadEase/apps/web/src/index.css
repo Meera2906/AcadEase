@@ -67,3 +67,39 @@ html {
     @apply text-base font-semibold text-text-primary mb-3;
   }
 }
+
+/* ── Landing page ─────────────────────────────────────────────────────────── */
+html {
+  scroll-behavior: smooth;
+}
+
+@keyframes landing-rise {
+  from { opacity: 0; transform: translateY(18px); }
+  to   { opacity: 1; transform: none; }
+}
+@keyframes landing-float {
+  0%, 100% { transform: translateY(0) rotate(0deg); }
+  50%      { transform: translateY(-9px) rotate(5deg); }
+}
+@keyframes landing-spin {
+  to { transform: rotate(360deg); }
+}
+@keyframes landing-draw {
+  to { stroke-dashoffset: 0; }
+}
+
+.landing-rise  { animation: landing-rise 0.85s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.landing-float { animation: landing-float 5.5s ease-in-out infinite; }
+.landing-spin  { animation: landing-spin 22s linear infinite; }
+
+/* Marker strokes draw themselves once their section is on screen. */
+.landing-draw { stroke-dasharray: 1; stroke-dashoffset: 1; }
+.is-in .landing-draw { animation: landing-draw 1.2s 0.35s ease forwards; }
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  .landing-rise,
+  .landing-float,
+  .landing-spin { animation: none; }
+  .landing-draw { stroke-dashoffset: 0; animation: none !important; }
+}

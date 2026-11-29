@@ -164,7 +164,7 @@ async function writeDocuments() {
       "Date of Birth": dob,
     });
 
-  // ── APP_2025_001 — fully clean; this is the applicant to verify on stage ──
+  // ── APP_2025_001 — fully clean; the applicant to walk end to end ──
   const anjali10th = await marksheet("Anjali Murugan", "Tenth", "1024578901", "2018");
   await write("APP_2025_001", "10th_marksheet", anjali10th);
   await write("APP_2025_001", "12th_marksheet", await marksheet("Anjali Murugan", "Twelfth", "2024578901", "2020"));
