@@ -1,4 +1,5 @@
 import { Grievance, User } from "../models/index.js";
+import { applyCollegeScope } from "../middleware/auth.js";
 import { pushNotification } from "../utils/notify.js";
 import { reissueCertificatesForGrievance, certificateTypesAffectedBy } from "../utils/certificateReissue.js";
 
@@ -42,14 +43,21 @@ export async function submitGrievance(req, res) {
 // GET /api/grievances/student/:studentId
 export async function getStudentGrievances(req, res) {
   const { studentId } = req.params;
-  const grievances = await Grievance.find({ studentId }).sort({ createdAt: -1 });
+  if (req.user.role === "student" && req.user.userId !== studentId) {
+    return res.status(403).json({ error: "Forbidden: students can only view their own grievances" });
+  }
+  const filter = applyCollegeScope({ studentId }, req);
+  const grievances = await Grievance.find(filter).sort({ createdAt: -1 });
   res.json({ grievances });
 }
 
 // GET /api/grievances  (admin — filterable)
 export async function listGrievances(req, res) {
   const { status, category } = req.query;
-  const filter = { departmentId: req.user.departmentId };
+  const filter = applyCollegeScope({}, req);
+  if (req.user.role !== "tnteu_admin" && req.user.departmentId) {
+    filter.departmentId = req.user.departmentId;
+  }
   if (status) filter.status = status;
   if (category) filter.category = category;
   const grievances = await Grievance.find(filter).sort({ createdAt: -1 });
@@ -59,7 +67,7 @@ export async function listGrievances(req, res) {
 // PATCH /api/grievances/:id/acknowledge
 export async function acknowledgeGrievance(req, res) {
   const { id } = req.params;
-  const grievance = await Grievance.findById(id);
+  const grievance = await Grievance.findOne(applyCollegeScope({ _id: id }, req));
   if (!grievance) return res.status(404).json({ error: "Grievance not found" });
 
   grievance.status = "In Review";
@@ -88,7 +96,7 @@ export async function acknowledgeGrievance(req, res) {
 export async function resolveGrievance(req, res) {
   const { id } = req.params;
   const { resolutionNote, recordCorrected } = req.body;
-  const grievance = await Grievance.findById(id);
+  const grievance = await Grievance.findOne(applyCollegeScope({ _id: id }, req));
   if (!grievance) return res.status(404).json({ error: "Grievance not found" });
 
   grievance.status = "Resolved";
@@ -141,7 +149,7 @@ export async function resolveGrievance(req, res) {
 // What resolving this grievance *would* do, so the admin sees the consequence
 // before they commit to it rather than after.
 export async function getCertificateImpact(req, res) {
-  const grievance = await Grievance.findById(req.params.id).lean();
+  const grievance = await Grievance.findOne(applyCollegeScope({ _id: req.params.id }, req)).lean();
   if (!grievance) return res.status(404).json({ error: "Grievance not found" });
 
   const kind = grievance.relatedRecord?.kind || null;
@@ -181,7 +189,7 @@ export async function getCertificateImpact(req, res) {
 export async function rejectGrievance(req, res) {
   const { id } = req.params;
   const { reason } = req.body;
-  const grievance = await Grievance.findById(id);
+  const grievance = await Grievance.findOne(applyCollegeScope({ _id: id }, req));
   if (!grievance) return res.status(404).json({ error: "Grievance not found" });
 
   grievance.status = "Rejected";
@@ -205,7 +213,9 @@ export async function rejectGrievance(req, res) {
 export async function rateGrievance(req, res) {
   const { id } = req.params;
   const { rating } = req.body;
-  const grievance = await Grievance.findById(id);
+  const grievance = await Grievance.findOne(
+    applyCollegeScope({ _id: id, studentId: req.user.userId }, req)
+  );
   if (!grievance) return res.status(404).json({ error: "Grievance not found" });
   if (grievance.status !== "Resolved") {
     return res.status(409).json({ error: "Can only rate a resolved grievance" });

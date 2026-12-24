@@ -26,12 +26,16 @@ function InfoRow({ icon: Icon, label, value }) {
 export default function FacultyProfile() {
   const [user, setUser] = useState(null);
   const [courses, setCourses] = useState([]);
+  const [coursesError, setCoursesError] = useState("");
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     Promise.all([
       api.get("/users/me"),
-      api.get("/faculty/courses").catch(() => ({ data: { courses: [] } })),
+      api.get("/attendance/faculty/courses").catch((err) => {
+        setCoursesError(err.response?.data?.error || "Failed to load assigned courses.");
+        return { data: { courses: [] } };
+      }),
     ]).then(([meRes, coursesRes]) => {
       setUser(meRes.data.user);
       setCourses(coursesRes.data.courses || []);
@@ -83,7 +87,9 @@ export default function FacultyProfile() {
           <h2 className="font-display text-base font-semibold text-text-primary mb-3">
             Courses Teaching <span className="text-text-muted font-normal text-sm">({courses.length})</span>
           </h2>
-          {courses.length === 0 ? (
+          {coursesError ? (
+            <p className="text-sm text-danger">{coursesError}</p>
+          ) : courses.length === 0 ? (
             <p className="text-sm text-text-muted">No courses assigned.</p>
           ) : (
             <div className="space-y-2">

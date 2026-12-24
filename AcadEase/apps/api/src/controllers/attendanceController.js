@@ -1,4 +1,5 @@
 import { AttendanceRecord, ODRequest, Course, Enrollment, User } from "../models/index.js";
+import { applyCollegeScope } from "../middleware/auth.js";
 import { notifyAbsent, pushNotification } from "../utils/notify.js";
 import multer from "multer";
 import path from "path";
@@ -47,7 +48,7 @@ export const odDocUpload = multer({
 // Returns all courses the faculty teaches, each with today's attendance status
 export async function getFacultyCourses(req, res) {
   const facultyId = req.user.userId;
-  const courses = await Course.find({ facultyId });
+  const courses = await Course.find(applyCollegeScope({ facultyId }, req));
 
   const today = new Date();
   today.setHours(0, 0, 0, 0);
@@ -84,9 +85,11 @@ export async function getFacultyCourses(req, res) {
 // Returns all enrolled students with name + enrollmentNumber for the marking sheet
 export async function getCourseRoster(req, res) {
   const { courseId } = req.params;
-  const enrollments = await Enrollment.find({ courseId, isActive: true });
+  const course = await Course.findOne(applyCollegeScope({ courseId }, req)).select("courseId collegeId");
+  if (!course) return res.status(404).json({ error: "Course not found" });
+  const enrollments = await Enrollment.find(applyCollegeScope({ courseId, isActive: true }, req));
   const studentIds = enrollments.map((e) => e.studentId);
-  const students = await User.find({ userId: { $in: studentIds } })
+  const students = await User.find(applyCollegeScope({ userId: { $in: studentIds } }, req))
     .select("userId name enrollmentNumber")
     .sort({ name: 1 });
   res.json({ courseId, students });
@@ -96,21 +99,23 @@ export async function getCourseRoster(req, res) {
 // Returns today's enrolled courses with attendance status for the student dashboard
 export async function getTodaySchedule(req, res) {
   const { studentId } = req.params;
+  if (req.user.role === "student" && req.user.userId !== studentId) {
+    return res.status(403).json({ error: "Forbidden: students can only view their own schedule" });
+  }
 
   const today = new Date();
   today.setHours(0, 0, 0, 0);
   const tomorrow = new Date(today);
   tomorrow.setDate(today.getDate() + 1);
 
-  const enrollments = await Enrollment.find({ studentId, isActive: true });
+  const enrollments = await Enrollment.find(applyCollegeScope({ studentId, isActive: true }, req));
   const courseIds = enrollments.map((e) => e.courseId);
-  const courses = await Course.find({ courseId: { $in: courseIds } });
+  const courses = await Course.find(applyCollegeScope({ courseId: { $in: courseIds } }, req));
 
   // Get today's attendance records for this student
-  const records = await AttendanceRecord.find({
-    studentId,
-    date: { $gte: today, $lt: tomorrow },
-  });
+  const records = await AttendanceRecord.find(
+    applyCollegeScope({ studentId, date: { $gte: today, $lt: tomorrow } }, req)
+  );
   const recordMap = Object.fromEntries(records.map((r) => [r.courseId, r]));
 
   const HOURS = ["09:00", "10:00", "11:00", "12:00", "14:00", "15:00", "16:00"];
@@ -140,7 +145,10 @@ export async function getTodaySchedule(req, res) {
 // GET /api/attendance/student/:studentId
 export async function getStudentAttendance(req, res) {
   const { studentId } = req.params;
-  const records = await AttendanceRecord.find({ studentId }).sort({ date: -1 });
+  if (req.user.role === "student" && req.user.userId !== studentId) {
+    return res.status(403).json({ error: "Forbidden: students can only view their own attendance" });
+  }
+  const records = await AttendanceRecord.find(applyCollegeScope({ studentId }, req)).sort({ date: -1 });
 
   const byCourse = {};
   for (const r of records) {
@@ -153,7 +161,10 @@ export async function getStudentAttendance(req, res) {
 // GET /api/attendance/student/:studentId/summary
 export async function getStudentSummary(req, res) {
   const { studentId } = req.params;
-  const records = await AttendanceRecord.find({ studentId });
+  if (req.user.role === "student" && req.user.userId !== studentId) {
+    return res.status(403).json({ error: "Forbidden: students can only view their own attendance summary" });
+  }
+  const records = await AttendanceRecord.find(applyCollegeScope({ studentId }, req));
 
   const perCourse = {};
   for (const r of records) {
@@ -166,12 +177,12 @@ export async function getStudentSummary(req, res) {
   }
 
   // Also include enrolled courses with zero attendance records
-  const enrollments = await Enrollment.find({ studentId, isActive: true });
+  const enrollments = await Enrollment.find(applyCollegeScope({ studentId, isActive: true }, req));
   for (const e of enrollments) {
     if (!perCourse[e.courseId]) perCourse[e.courseId] = { total: 0, attended: 0 };
   }
 
-  const courses = await Course.find({ courseId: { $in: Object.keys(perCourse) } });
+  const courses = await Course.find(applyCollegeScope({ courseId: { $in: Object.keys(perCourse) } }, req));
   const courseNameMap = Object.fromEntries(courses.map((c) => [c.courseId, c.name]));
 
   const summary = Object.entries(perCourse).map(([courseId, { total, attended }]) => ({
@@ -192,13 +203,17 @@ export async function getStudentSummary(req, res) {
 // GET /api/attendance/course/:courseId/date/:date
 export async function getCourseAttendanceSheet(req, res) {
   const { courseId, date } = req.params;
+  const course = await Course.findOne(applyCollegeScope({ courseId }, req)).select("courseId");
+  if (!course) return res.status(404).json({ error: "Course not found" });
   const dayStart = new Date(date);
   dayStart.setHours(0, 0, 0, 0);
   const dayEnd = new Date(dayStart);
   dayEnd.setHours(23, 59, 59, 999);
 
-  const enrollments = await Enrollment.find({ courseId, isActive: true });
-  const existing = await AttendanceRecord.find({ courseId, date: { $gte: dayStart, $lte: dayEnd } });
+  const enrollments = await Enrollment.find(applyCollegeScope({ courseId, isActive: true }, req));
+  const existing = await AttendanceRecord.find(
+    applyCollegeScope({ courseId, date: { $gte: dayStart, $lte: dayEnd } }, req)
+  );
   const existingMap = Object.fromEntries(existing.map((r) => [r.studentId, r]));
 
   const sheet = enrollments.map((e) => ({
@@ -232,7 +247,7 @@ export async function markAttendance(req, res) {
     return res.status(400).json({ error: "courseId, date, and records[] are required" });
   }
 
-  const course = await Course.findOne({ courseId });
+  const course = await Course.findOne(applyCollegeScope({ courseId }, req));
   if (!course) return res.status(404).json({ error: "Course not found" });
 
   const results = [];
@@ -244,9 +259,10 @@ export async function markAttendance(req, res) {
     const sharedProofPath = rec.supportingDocPath || proofDocPath;
 
     const doc = await AttendanceRecord.findOneAndUpdate(
-      { courseId, studentId: rec.studentId, date: new Date(date) },
+      { courseId, studentId: rec.studentId, date: new Date(date), collegeId: course.collegeId },
       {
         $set: {
+          collegeId: course.collegeId,
           facultyId,
           sessionTime,
           status: rec.status,
@@ -290,7 +306,7 @@ export async function editAttendanceRecord(req, res) {
   const { status, note } = req.body;
   const editor = req.user;
 
-  const record = await AttendanceRecord.findById(recordId);
+  const record = await AttendanceRecord.findOne(applyCollegeScope({ _id: recordId }, req));
   if (!record) return res.status(404).json({ error: "Attendance record not found" });
 
   // Faculty can edit within 24h of marking; after that, only admin (PRD 5.2.1)
@@ -311,7 +327,9 @@ export async function editAttendanceRecord(req, res) {
 // GET /api/attendance/course/:courseId/analytics
 export async function getCourseAnalytics(req, res) {
   const { courseId } = req.params;
-  const records = await AttendanceRecord.find({ courseId, status: { $ne: "holiday" } });
+  const course = await Course.findOne(applyCollegeScope({ courseId }, req)).select("courseId");
+  if (!course) return res.status(404).json({ error: "Course not found" });
+  const records = await AttendanceRecord.find(applyCollegeScope({ courseId, status: { $ne: "holiday" } }, req));
 
   const perStudent = {};
   for (const r of records) {
@@ -342,12 +360,14 @@ export async function submitOdRequest(req, res) {
     return res.status(400).json({ error: "courseId, date, and reasonType are required" });
   }
 
-  const course = await Course.findOne({ courseId });
-  const facultyId = req.body.facultyId || course?.facultyId || "";
+  const course = await Course.findOne(applyCollegeScope({ courseId }, req));
+  if (!course) return res.status(404).json({ error: "Course not found" });
+  const facultyId = course.facultyId || "";
 
   const supportingDocPath = req.file ? `storage/od-docs/${req.file.filename}` : null;
 
   const odRequest = await ODRequest.create({
+    collegeId: course.collegeId || req.user.collegeId || req.user.institutionId,
     studentId,
     courseId,
     facultyId,
@@ -376,14 +396,17 @@ export async function submitOdRequest(req, res) {
 // GET /api/attendance/od-requests  (faculty — pending for their courses)
 export async function getPendingOdRequests(req, res) {
   const facultyId = req.user.userId;
-  const requests = await ODRequest.find({ facultyId, status: "pending" }).sort({ createdAt: -1 });
+  const requests = await ODRequest.find(applyCollegeScope({ facultyId, status: "pending" }, req)).sort({ createdAt: -1 });
   res.json({ requests });
 }
 
 // GET /api/attendance/od-requests/student/:studentId
 export async function getStudentOdRequests(req, res) {
   const { studentId } = req.params;
-  const requests = await ODRequest.find({ studentId }).sort({ createdAt: -1 });
+  if (req.user.role === "student" && req.user.userId !== studentId) {
+    return res.status(403).json({ error: "Forbidden: students can only view their own OD requests" });
+  }
+  const requests = await ODRequest.find(applyCollegeScope({ studentId }, req)).sort({ createdAt: -1 });
   res.json({ requests });
 }
 
@@ -392,7 +415,9 @@ export async function reviewOdRequest(req, res) {
   const { id } = req.params;
   const { decision, facultyNote } = req.body; // decision: "approved" | "rejected"
 
-  const odRequest = await ODRequest.findById(id);
+  const odRequest = await ODRequest.findOne(
+    applyCollegeScope({ _id: id, facultyId: req.user.userId }, req)
+  );
   if (!odRequest) return res.status(404).json({ error: "OD request not found" });
 
   odRequest.status = decision;
@@ -402,7 +427,10 @@ export async function reviewOdRequest(req, res) {
 
   if (decision === "approved") {
     await AttendanceRecord.findOneAndUpdate(
-      { courseId: odRequest.courseId, studentId: odRequest.studentId, date: odRequest.date },
+      applyCollegeScope(
+        { courseId: odRequest.courseId, studentId: odRequest.studentId, date: odRequest.date },
+        req
+      ),
       { status: "od", odRequestId: odRequest._id, editedAt: new Date(), editedBy: req.user.userId }
     );
   }

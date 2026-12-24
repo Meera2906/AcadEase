@@ -5,6 +5,7 @@ import twilio from "twilio";
 import { Result, Marks, Assessment, Course, User, Enrollment } from "../models/index.js";
 import { generateResultPdf } from "../utils/resultPdf.js";
 import { sendEmail, pushNotification } from "../utils/notify.js";
+import { applyCollegeScope } from "../middleware/auth.js";
 
 const RESULTS_DIR = path.resolve("storage", "results");
 if (!fs.existsSync(RESULTS_DIR)) fs.mkdirSync(RESULTS_DIR, { recursive: true });
@@ -55,9 +56,13 @@ export async function enterSemesterResult(req, res) {
     return res.status(400).json({ error: "studentId, semester, academicYear, subjects[] are required" });
   }
 
+  const student = await User.findOne(applyCollegeScope({ userId: studentId, role: "student" }, req)).select("userId collegeId institutionId");
+  if (!student) return res.status(404).json({ error: "Student not found" });
+  const collegeId = student.collegeId || student.institutionId;
+
   const result = await Result.findOneAndUpdate(
-    { studentId, semester, academicYear },
-    { $set: { subjects, enteredBy: req.user.userId } },
+    { studentId, semester, academicYear, collegeId },
+    { $set: { collegeId, subjects, enteredBy: req.user.userId } },
     { upsert: true, new: true, setDefaultsOnInsert: true }
   );
 
@@ -71,7 +76,7 @@ export async function submitResultForReview(req, res) {
   if (!semester || !academicYear) return res.status(400).json({ error: "semester and academicYear required" });
 
   const result = await Result.findOneAndUpdate(
-    { studentId, semester: Number(semester), academicYear },
+    applyCollegeScope({ studentId, semester: Number(semester), academicYear }, req),
     { $set: { status: "pending_review", rejectionNote: null, rejectedBy: null } },
     { new: true }
   );
@@ -102,7 +107,7 @@ export async function rejectResult(req, res) {
   if (!rejectionNote?.trim()) return res.status(400).json({ error: "rejectionNote is required" });
 
   const result = await Result.findOneAndUpdate(
-    { studentId, semester: Number(semester), academicYear },
+    applyCollegeScope({ studentId, semester: Number(semester), academicYear }, req),
     { $set: { status: "rejected", rejectionNote: rejectionNote.trim(), rejectedBy: req.user.userId } },
     { new: true }
   );
@@ -123,7 +128,17 @@ export async function rejectResult(req, res) {
 
 // GET /api/results/pending-review  — admin: list all results pending review or rejected
 export async function listPendingResults(req, res) {
-  const results = await Result.find({ status: { $in: ["pending_review", "rejected"] } })
+  const filter = applyCollegeScope({ status: { $in: ["pending_review", "rejected"] } }, req);
+  const results = await Result.find(filter)
+    .sort({ updatedAt: -1 })
+    .select("studentId semester academicYear status rejectionNote rejectedBy enteredBy updatedAt");
+  res.json({ results });
+}
+
+// GET /api/results/my-rejected  — faculty: list only their own rejected results in their college
+export async function listMyRejectedResults(req, res) {
+  const filter = applyCollegeScope({ status: "rejected", enteredBy: req.user.userId }, req);
+  const results = await Result.find(filter)
     .sort({ updatedAt: -1 })
     .select("studentId semester academicYear status rejectionNote rejectedBy enteredBy updatedAt");
   res.json({ results });
@@ -135,12 +150,20 @@ export async function publishSemesterResult(req, res) {
   const { semester, academicYear } = req.body;
   if (!semester || !academicYear) return res.status(400).json({ error: "semester and academicYear required" });
 
+  const student = await User.findOne(applyCollegeScope({ userId: studentId, role: "student" }, req)).select(
+    "name email phone parentPhone userId collegeId institutionId enrollmentNumber department departmentId"
+  );
+  if (!student) return res.status(404).json({ error: "Student not found" });
+  const collegeId = student.collegeId || student.institutionId;
+
   // 1. Find all active enrollments for this student for the academic year
-  const enrollments = await Enrollment.find({ studentId, academicYear, isActive: true });
+  const enrollments = await Enrollment.find(applyCollegeScope({ studentId, academicYear, isActive: true }, req));
   const enrolledCourseIds = enrollments.map((e) => e.courseId);
 
   // 2. Filter courses to the ones in this semester
-  const courses = await Course.find({ courseId: { $in: enrolledCourseIds }, semester: Number(semester) });
+  const courses = await Course.find(
+    applyCollegeScope({ courseId: { $in: enrolledCourseIds }, semester: Number(semester) }, req)
+  );
   if (courses.length === 0) {
     return res.status(404).json({ error: `No courses found for student ${studentId} in Semester ${semester} (${academicYear})` });
   }
@@ -205,15 +228,10 @@ export async function publishSemesterResult(req, res) {
   }
 
   const result = await Result.findOneAndUpdate(
-    { studentId, semester: Number(semester), academicYear },
-    { $set: { subjects, enteredBy: req.user.userId, releasedAt: new Date(), status: "published" } },
+    { studentId, semester: Number(semester), academicYear, collegeId },
+    { $set: { collegeId, subjects, enteredBy: req.user.userId, releasedAt: new Date(), status: "published" } },
     { upsert: true, new: true, setDefaultsOnInsert: true }
   );
-
-  const student = await User.findOne({ userId: studentId }).select(
-    "name email phone parentPhone userId enrollmentNumber department departmentId"
-  );
-  if (!student) return res.status(404).json({ error: "Student not found" });
 
   const apiBase = process.env.API_URL || "http://localhost:5000";
   let pdfUrl = null;
@@ -259,14 +277,17 @@ export async function uploadResultPdf(req, res) {
   if (!req.file) return res.status(400).json({ error: "PDF file required" });
   if (!semester || !academicYear) return res.status(400).json({ error: "semester and academicYear required" });
 
+  const student = await User.findOne(applyCollegeScope({ userId: studentId, role: "student" }, req)).select("name email parentPhone collegeId institutionId");
+  if (!student) return res.status(404).json({ error: "Student not found" });
+  const collegeId = student.collegeId || student.institutionId;
+
   const storagePath = `storage/results/${req.file.filename}`;
   await Result.findOneAndUpdate(
-    { studentId, semester: Number(semester), academicYear },
-    { $set: { pdfPath: storagePath, releasedAt: new Date(), enteredBy: req.user.userId } },
+    { studentId, semester: Number(semester), academicYear, collegeId },
+    { $set: { collegeId, pdfPath: storagePath, releasedAt: new Date(), enteredBy: req.user.userId } },
     { upsert: true, new: true, setDefaultsOnInsert: true }
   );
 
-  const student = await User.findOne({ userId: studentId }).select("name email parentPhone");
   const apiBase = process.env.API_URL || "http://localhost:5000";
   const pdfUrl = `${apiBase}/${storagePath}`;
 
@@ -300,11 +321,14 @@ export async function uploadResultPdf(req, res) {
 // GET /api/results/student/:studentId  — semester (university) results
 export async function getStudentResults(req, res) {
   const { studentId } = req.params;
-  // Students can see their own results; admins/faculty can see any
+  if (req.user.role === "student" && req.user.userId !== studentId) {
+    return res.status(403).json({ error: "Forbidden: students can only view their own results" });
+  }
   const isSelf = req.user.userId === studentId;
-  const filter = isSelf
-    ? { studentId }                              // own: show all (released or not for demo)
-    : { studentId, releasedAt: { $ne: null } };  // others: only released
+  const filter = applyCollegeScope(
+    isSelf ? { studentId } : { studentId, releasedAt: { $ne: null } },
+    req
+  );
   const results = await Result.find(filter).sort({ academicYear: 1, semester: 1 });
   res.json({ results });
 }
@@ -314,11 +338,14 @@ export async function getStudentResults(req, res) {
 // either internal marks or semester results — used to populate the dropdown.
 export async function getStudentSessions(req, res) {
   const { studentId } = req.params;
+  if (req.user.role === "student" && req.user.userId !== studentId) {
+    return res.status(403).json({ error: "Forbidden: students can only view their own sessions" });
+  }
 
   // Sessions from internal marks (via enrolled courses)
-  const marks = await Marks.find({ studentId }).populate("assessmentId", "courseId");
+  const marks = await Marks.find(applyCollegeScope({ studentId }, req)).populate("assessmentId", "courseId");
   const courseIds = [...new Set(marks.map((m) => m.assessmentId?.courseId).filter(Boolean))];
-  const courses = await Course.find({ courseId: { $in: courseIds } });
+  const courses = await Course.find(applyCollegeScope({ courseId: { $in: courseIds } }, req));
 
   const internalSessions = new Map();
   for (const c of courses) {
@@ -329,7 +356,7 @@ export async function getStudentSessions(req, res) {
   }
 
   // Sessions from semester results
-  const semResults = await Result.find({ studentId }).select("academicYear semester");
+  const semResults = await Result.find(applyCollegeScope({ studentId }, req)).select("academicYear semester");
   const semSessions = new Map();
   for (const r of semResults) {
     const key = `${r.academicYear}__${r.semester}`;
@@ -429,7 +456,7 @@ export async function previewSemesterResults(req, res) {
   if (!semester || !academicYear) return res.status(400).json({ error: "semester and academicYear are required" });
 
   // Find all courses for this semester/year
-  const courseFilter = { semester: Number(semester), academicYear };
+  const courseFilter = applyCollegeScope({ semester: Number(semester), academicYear }, req);
   if (departmentId) courseFilter.departmentId = departmentId;
   const courses = await Course.find(courseFilter);
   if (courses.length === 0) return res.status(404).json({ error: "No courses found for this semester/year" });
@@ -437,10 +464,12 @@ export async function previewSemesterResults(req, res) {
   const courseIds = courses.map((c) => c.courseId);
 
   // Find all enrollments for these courses this year
-  const enrollments = await Enrollment.find({ courseId: { $in: courseIds }, academicYear, isActive: true });
+  const enrollments = await Enrollment.find(
+    applyCollegeScope({ courseId: { $in: courseIds }, academicYear, isActive: true }, req)
+  );
   const studentIds = [...new Set(enrollments.map((e) => e.studentId))];
 
-  const students = await User.find({ userId: { $in: studentIds }, role: "student" })
+  const students = await User.find(applyCollegeScope({ userId: { $in: studentIds }, role: "student" }, req))
     .select("userId name enrollmentNumber departmentId")
     .sort({ name: 1 });
 
@@ -473,16 +502,18 @@ export async function publishAllSemesterResults(req, res) {
   if (!semester || !academicYear) return res.status(400).json({ error: "semester and academicYear are required" });
 
   // Find courses
-  const courseFilter = { semester: Number(semester), academicYear };
+  const courseFilter = applyCollegeScope({ semester: Number(semester), academicYear }, req);
   if (departmentId) courseFilter.departmentId = departmentId;
   const courses = await Course.find(courseFilter);
   if (courses.length === 0) return res.status(404).json({ error: "No courses found for this semester/year" });
 
   const courseIds = courses.map((c) => c.courseId);
-  const enrollments = await Enrollment.find({ courseId: { $in: courseIds }, academicYear, isActive: true });
+  const enrollments = await Enrollment.find(
+    applyCollegeScope({ courseId: { $in: courseIds }, academicYear, isActive: true }, req)
+  );
   const studentIds = [...new Set(enrollments.map((e) => e.studentId))];
-  const students = await User.find({ userId: { $in: studentIds }, role: "student" })
-    .select("userId name email parentPhone enrollmentNumber department departmentId");
+  const students = await User.find(applyCollegeScope({ userId: { $in: studentIds }, role: "student" }, req))
+    .select("userId name email parentPhone collegeId institutionId enrollmentNumber department departmentId");
 
   const apiBase = process.env.API_URL || "http://localhost:5000";
   const published = [];
@@ -497,9 +528,10 @@ export async function publishAllSemesterResults(req, res) {
       const { subjects } = await aggregateStudentSubjects(student.userId, studentCourses);
 
       // Upsert result document
+      const collegeId = student.collegeId || student.institutionId;
       const result = await Result.findOneAndUpdate(
-        { studentId: student.userId, semester: Number(semester), academicYear },
-        { $set: { subjects, enteredBy: req.user.userId, releasedAt: new Date(), status: "published" } },
+        { studentId: student.userId, semester: Number(semester), academicYear, collegeId },
+        { $set: { collegeId, subjects, enteredBy: req.user.userId, releasedAt: new Date(), status: "published" } },
         { upsert: true, new: true, setDefaultsOnInsert: true }
       );
 

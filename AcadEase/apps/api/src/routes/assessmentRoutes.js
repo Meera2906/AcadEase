@@ -15,7 +15,7 @@ import {
   getCourseMarksSummary,
   getAssessmentStudents,
 } from "../controllers/assessmentController.js";
-import { enterSemesterResult, getStudentResults, getStudentSessions, publishSemesterResult, uploadResultPdf, resultPdfUpload, previewSemesterResults, publishAllSemesterResults, submitResultForReview, rejectResult, listPendingResults } from "../controllers/resultController.js";
+import { enterSemesterResult, getStudentResults, getStudentSessions, publishSemesterResult, uploadResultPdf, resultPdfUpload, previewSemesterResults, publishAllSemesterResults, submitResultForReview, rejectResult, listPendingResults, listMyRejectedResults } from "../controllers/resultController.js";
 
 const router = Router();
 router.use(requireAuth);
@@ -36,6 +36,7 @@ router.get("/marks/course/:courseId/summary", requireRole("faculty", "college_ad
 
 router.post("/results/semester", requireRole("college_admin", "tnteu_admin"), asyncHandler(enterSemesterResult));
 router.get("/results/pending-review", requireRole("college_admin", "tnteu_admin"), asyncHandler(listPendingResults));
+router.get("/results/my-rejected", requireRole("faculty"), asyncHandler(listMyRejectedResults));
 router.get("/results/semester/preview", requireRole("college_admin", "tnteu_admin"), asyncHandler(previewSemesterResults));
 router.post("/results/semester/publish-all", requireRole("college_admin", "tnteu_admin"), asyncHandler(publishAllSemesterResults));
 router.post("/results/semester/:studentId/submit-review", requireRole("faculty"), asyncHandler(submitResultForReview));

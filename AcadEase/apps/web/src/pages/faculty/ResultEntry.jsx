@@ -38,9 +38,11 @@ export default function FacultyResultEntry() {
 
   async function loadRejected() {
     try {
-      const res = await api.get("/results/pending-review");
-      setRejectedResults((res.data.results || []).filter((r) => r.status === "rejected"));
-    } catch { /* non-fatal */ }
+      const res = await api.get("/results/my-rejected");
+      setRejectedResults(res.data.results || []);
+    } catch (err) {
+      showToast(err.response?.data?.error || "Failed to load rejected results.", "error");
+    }
   }
 
   useEffect(() => { if (courseId) loadAssessments(); }, [courseId]);
