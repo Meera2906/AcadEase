@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, Plus, FileText, ExternalLink, ChevronDown, ChevronUp, Upload, X } from "lucide-react";
-import api from "../../api/client.js";
+import api, { openAuthorizedFile } from "../../api/client.js";
 import { useAuth } from "../../context/AuthContext.jsx";
 import AppShell from "../../components/layout/AppShell.jsx";
 import Card from "../../components/ui/Card.jsx";
@@ -10,7 +10,6 @@ import Button from "../../components/ui/Button.jsx";
 import Toast, { useToast } from "../../components/ui/Toast.jsx";
 
 const REASON_TYPES = ["Placement Drive", "Medical", "Event", "Personal", "Other"];
-const apiBase = (import.meta.env.VITE_API_BASE_URL || "http://localhost:5000/api").replace(/\/api$/, "");
 
 export default function StudentAttendance() {
   const { user } = useAuth();
@@ -352,7 +351,7 @@ export default function StudentAttendance() {
   );
 }
 
-function OdCard({ r, apiBase }) {
+function OdCard({ r }) {
   const [expanded, setExpanded] = useState(false);
   return (
     <Card className="p-4">
@@ -372,14 +371,13 @@ function OdCard({ r, apiBase }) {
         <div className="mt-3 pt-3 border-t border-border space-y-2">
           {r.reasonDetails && <p className="text-sm text-text-secondary">{r.reasonDetails}</p>}
           {r.supportingDocPath && (
-            <a
-              href={`${apiBase}/${r.supportingDocPath}`}
-              target="_blank"
-              rel="noreferrer"
+            <button
+              type="button"
+              onClick={() => openAuthorizedFile(r.supportingDocPath).catch(() => {})}
               className="inline-flex items-center gap-1.5 text-xs text-signal hover:underline"
             >
               <FileText size={13} /> View attached document <ExternalLink size={11} />
-            </a>
+            </button>
           )}
           {r.facultyNote && (
             <div className="bg-paper rounded-card px-3 py-2">

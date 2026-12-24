@@ -75,16 +75,27 @@ export async function submitResultForReview(req, res) {
   const { semester, academicYear } = req.body;
   if (!semester || !academicYear) return res.status(400).json({ error: "semester and academicYear required" });
 
+  const filter = applyCollegeScope({ studentId, semester: Number(semester), academicYear }, req);
+  if (req.user.role === "faculty") {
+    filter.enteredBy = req.user.userId;
+  }
   const result = await Result.findOneAndUpdate(
-    applyCollegeScope({ studentId, semester: Number(semester), academicYear }, req),
+    filter,
     { $set: { status: "pending_review", rejectionNote: null, rejectedBy: null } },
     { new: true }
   );
   if (!result) return res.status(404).json({ error: "Result not found. Enter marks first." });
 
-  // Notify all admins in the same department
-  const faculty = await User.findOne({ userId: req.user.userId }).select("departmentId");
-  const admins = await User.find({ role: { $in: ["admin", "superadmin"] }, departmentId: faculty?.departmentId }).select("userId");
+  // Notify college admins/coordinators in the same college (never cross-tenant,
+  // and no extra approval permissions granted).
+  const collegeId = result.collegeId || req.user.collegeId || req.user.institutionId;
+  const adminFilter = {
+    role: { $in: ["college_admin", "college_coordinator", "admin"] },
+  };
+  if (collegeId) {
+    adminFilter.$or = [{ collegeId }, { institutionId: collegeId }];
+  }
+  const admins = await User.find(adminFilter).select("userId");
   await Promise.all(admins.map((a) =>
     pushNotification({
       userId: a.userId,

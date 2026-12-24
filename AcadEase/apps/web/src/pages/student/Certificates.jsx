@@ -74,6 +74,8 @@ function StageTrail({ request }) {
 export default function StudentCertificates() {
   const { user } = useAuth();
   const [requests, setRequests] = useState([]);
+  const [eligibility, setEligibility] = useState(null);
+  const [loadError, setLoadError] = useState("");
   const [loading, setLoading]   = useState(true);
   const [showForm, setShowForm] = useState(false);
   const [form, setForm]         = useState({ type: "", purpose: "", notes: "" });
@@ -81,8 +83,19 @@ export default function StudentCertificates() {
   const { toast, showToast, clearToast } = useToast();
 
   async function load() {
-    const res = await api.get(`/certificates/requests/student/${user.userId}`);
-    setRequests(res.data.requests);
+    setLoadError("");
+    try {
+      const [reqRes, eligRes] = await Promise.all([
+        api.get(`/certificates/requests/student/${user.userId}`),
+        api.get("/certificates/eligibility").catch(() => null),
+      ]);
+      setRequests(reqRes.data.requests || []);
+      if (eligRes?.data) setEligibility(eligRes.data);
+    } catch (err) {
+      const msg = err.response?.data?.error || "Failed to load certificates.";
+      setLoadError(msg);
+      showToast(msg, "error");
+    }
   }
 
   useEffect(() => {
@@ -149,6 +162,45 @@ export default function StudentCertificates() {
           <Plus size={15} /> Request
         </Button>
       </div>
+
+      {eligibility && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-6">
+          <Card className="p-4 flex items-center justify-between">
+            <div>
+              <p className="text-xs font-semibold text-text-muted uppercase tracking-wide">Attendance Certificate</p>
+              <p className="text-sm font-semibold text-text-primary mt-0.5">
+                {eligibility.attendance?.percentage ?? 0}% attendance
+              </p>
+              {eligibility.attendance?.reason && (
+                <p className="text-xs text-text-muted mt-0.5">{eligibility.attendance.reason}</p>
+              )}
+            </div>
+            <Badge status={eligibility.attendance?.eligible ? "approved" : "rejected"}>
+              {eligibility.attendance?.eligible ? "Eligible" : "Not eligible"}
+            </Badge>
+          </Card>
+          <Card className="p-4 flex items-center justify-between">
+            <div>
+              <p className="text-xs font-semibold text-text-muted uppercase tracking-wide">Merit Certificate</p>
+              <p className="text-sm font-semibold text-text-primary mt-0.5">
+                {eligibility.merit?.percentage != null ? `${eligibility.merit.percentage}% overall` : "No published results"}
+              </p>
+              {eligibility.merit?.reason && (
+                <p className="text-xs text-text-muted mt-0.5">{eligibility.merit.reason}</p>
+              )}
+            </div>
+            <Badge status={eligibility.merit?.eligible ? "approved" : "rejected"}>
+              {eligibility.merit?.eligible ? "Eligible" : "Not eligible"}
+            </Badge>
+          </Card>
+        </div>
+      )}
+
+      {loadError && (
+        <Card className="p-4 mb-4 border-danger/30 bg-danger/5">
+          <p className="text-sm text-danger">{loadError}</p>
+        </Card>
+      )}
 
       {loading ? (
         <div className="space-y-3">

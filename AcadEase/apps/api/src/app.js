@@ -7,6 +7,7 @@ import rateLimit from "express-rate-limit";
 import path from "path";
 import { fileURLToPath } from "url";
 import { requireAuth } from "./middleware/auth.js";
+import { authorizeStorageAccess } from "./middleware/storageAuth.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -142,9 +143,9 @@ app.get("/health", async (req, res) => {
   });
 });
 
-// Sensitive files are no longer exposed anonymously. Authenticated users can still access them
-// via the secure file endpoint within the API, and direct /storage access is limited to logged-in users.
-app.use("/storage", requireAuth, express.static(path.join(__dirname, "../storage")));
+// Private storage files require authentication AND record-level ownership /
+// tenant authorization derived from the database.
+app.use("/storage", requireAuth, authorizeStorageAccess);
 
 app.use("/api/auth", authRoutes);
 // Mounted ahead of the "/api" catch-all routers below: those call requireAuth

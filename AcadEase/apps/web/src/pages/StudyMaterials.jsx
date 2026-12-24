@@ -3,7 +3,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { BookOpen, Plus, GraduationCap, Sparkles, NotebookPen, FileText, Video, ClipboardCheck } from "lucide-react";
 import AppShell from "../components/layout/AppShell.jsx";
 import Toast, { useToast } from "../components/ui/Toast.jsx";
-import api from "../api/client.js";
+import api, { fetchAuthorizedFileUrl } from "../api/client.js";
 import { useAuth } from "../context/AuthContext.jsx";
 import StudyMaterialsPanel from "../components/study/StudyMaterialsPanel.jsx";
 import PyqPracticePanel from "../components/study/PyqPracticePanel.jsx";
@@ -79,14 +79,17 @@ export default function StudyMaterialsPage() {
     });
   }
 
-  function openPreview(item) {
+  async function openPreview(item) {
     if (!item?.filePath) return;
-    const baseUrl = import.meta.env.VITE_API_BASE_URL
-      ? import.meta.env.VITE_API_BASE_URL.replace(/\/api$/, "")
-      : "http://localhost:5000";
-    const fileUrl = `${baseUrl}${item.filePath.startsWith("/") ? "" : "/"}${item.filePath}`;
     setPreviewItem(item);
-    setPreviewUrl(fileUrl);
+    setPreviewUrl("");
+    try {
+      const fileUrl = await fetchAuthorizedFileUrl(item.filePath);
+      setPreviewUrl(fileUrl);
+    } catch {
+      showToast("Failed to load study material file", "error");
+      setPreviewItem(null);
+    }
   }
 
   async function handleSubmit(e) {

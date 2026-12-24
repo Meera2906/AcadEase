@@ -9,8 +9,8 @@ import Badge from "../../components/ui/Badge.jsx";
 const STATUS_BADGE = { submitted: "pending", under_review: "in review", verified: "approved", rejected: "rejected" };
 
 const STATUS_COPY = {
-  submitted: "Your university has submitted your documents to TNTEU. They are waiting in the review queue.",
-  under_review: "A TNTEU reviewer is working through your documents. Each one is checked individually.",
+  submitted: "Your application has been submitted and is waiting for university verification.",
+  under_review: "Your documents are being reviewed. Each document passes university review and then TNTEU final verification.",
   verified: "Every required document has been verified by TNTEU. Your admission record is complete.",
   rejected: "One or more of your documents was rejected. Your university will need to resubmit them.",
 };
@@ -24,13 +24,17 @@ const CHECKLIST_ICON = {
 
 export default function AdmissionStatus() {
   const [data, setData] = useState(null);
+  const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     api
       .get("/admissions/my-application")
       .then((res) => setData(res.data))
-      .catch(() => setData(null))
+      .catch((err) => {
+        setError(err.response?.data?.error || "Failed to load admission status.");
+        setData(null);
+      })
       .finally(() => setLoading(false));
   }, []);
 
@@ -38,6 +42,17 @@ export default function AdmissionStatus() {
     return (
       <AppShell>
         <div className="h-48 bg-white border border-border rounded-card animate-pulse" />
+      </AppShell>
+    );
+  }
+
+  if (error) {
+    return (
+      <AppShell>
+        <h1 className="font-display text-2xl font-bold text-text-primary mb-1">Admission Status</h1>
+        <Card className="p-6 mt-6 border-danger/30 bg-danger/5">
+          <p className="text-sm text-danger">{error}</p>
+        </Card>
       </AppShell>
     );
   }
@@ -116,7 +131,9 @@ export default function AdmissionStatus() {
                           ? `Verified${doc?.verifiedAt ? ` on ${new Date(doc.verifiedAt).toLocaleDateString()}` : ""}`
                           : item.status === "rejected"
                             ? doc?.rejectionReason || "Rejected"
-                            : "Waiting for TNTEU review"}
+                            : doc?.reviewStage === "tnteu"
+                              ? "Approved by university — waiting for TNTEU final review"
+                              : "Waiting for university review"}
                     </p>
                   </div>
                 </div>

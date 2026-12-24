@@ -4,7 +4,7 @@ import {
   ArrowLeft, Flame, FileText, Upload, Trash2, ExternalLink,
   Edit2, Save, X, Building2, Calendar, Layers, Grid3X3, Linkedin,
 } from "lucide-react";
-import api from "../../api/client.js";
+import api, { fetchAuthorizedFileUrl, openAuthorizedFile } from "../../api/client.js";
 import { useAuth } from "../../context/AuthContext.jsx";
 import AppShell from "../../components/layout/AppShell.jsx";
 import Card from "../../components/ui/Card.jsx";
@@ -164,8 +164,7 @@ export default function StudentProfile() {
   }
 
   const { student, xp } = data;
-  const apiBase = (import.meta.env.VITE_API_BASE_URL || "http://localhost:5000/api").replace(/\/api$/, "");
-  const resumeUrl = resumePath ? `${apiBase}/${resumePath}` : null;
+  const resumeUrl = resumePath;
 
   const college = student.college || "Tamil Nadu Teachers Education University";
   const batch = student.batch || (student.batchYear ? `${student.batchYear}-${student.batchYear + 4}` : "2024-2028");
@@ -355,9 +354,13 @@ export default function StudentProfile() {
                   <div className="flex items-center gap-3 p-4 bg-paper border border-border rounded-xl">
                     <FileText size={20} className="text-signal shrink-0" />
                     <span className="text-sm text-text-primary font-medium flex-1">Resume on file</span>
-                    <a href={resumeUrl} target="_blank" rel="noreferrer" className="flex items-center gap-1 text-xs text-signal hover:underline">
+                    <button
+                      type="button"
+                      onClick={() => openAuthorizedFile(resumePath).catch(() => setResumeMsg("Failed to open resume."))}
+                      className="flex items-center gap-1 text-xs text-signal hover:underline"
+                    >
                       <ExternalLink size={13} /> Open
-                    </a>
+                    </button>
                     {isOwnProfile && (
                       <button onClick={handleResumeDelete} className="flex items-center gap-1 text-xs text-danger hover:underline">
                         <Trash2 size={13} /> Delete
@@ -365,19 +368,12 @@ export default function StudentProfile() {
                     )}
                   </div>
 
-                  {showResumePdf ? (
-                    <div className="border border-border rounded-xl overflow-hidden">
-                      <div className="flex items-center justify-between px-3 py-2 bg-paper border-b border-border">
-                        <span className="text-xs text-text-muted">Preview</span>
-                        <button onClick={() => setShowResumePdf(false)} className="text-xs text-text-muted hover:text-text-primary">Hide</button>
-                      </div>
-                      <iframe src={resumeUrl} title="Resume" className="w-full h-[75vh]" />
-                    </div>
-                  ) : (
-                    <button onClick={() => setShowResumePdf(true)} className="text-xs text-signal hover:underline">
-                      Preview in page ↓
-                    </button>
-                  )}
+                  <ResumePreviewFrame
+                    resumePath={resumePath}
+                    open={showResumePdf}
+                    onOpen={() => setShowResumePdf(true)}
+                    onClose={() => setShowResumePdf(false)}
+                  />
 
                   {isOwnProfile && (
                     <div className="pt-2 border-t border-border">
@@ -458,6 +454,55 @@ function Field({ label, value, editing, onChange, type = "text", isLink = false 
             <span className="text-text-muted">—</span>
           )}
         </p>
+      )}
+    </div>
+  );
+}
+
+function ResumePreviewFrame({ resumePath, open, onOpen, onClose }) {
+  const [blobUrl, setBlobUrl] = useState("");
+  const [err, setErr] = useState("");
+
+  useEffect(() => {
+    if (!open || !resumePath) return undefined;
+    let active = true;
+    let created = "";
+    setErr("");
+    fetchAuthorizedFileUrl(resumePath)
+      .then((url) => {
+        created = url;
+        if (active) setBlobUrl(url);
+        else URL.revokeObjectURL(url);
+      })
+      .catch(() => {
+        if (active) setErr("Failed to load resume preview.");
+      });
+    return () => {
+      active = false;
+      if (created) URL.revokeObjectURL(created);
+    };
+  }, [open, resumePath]);
+
+  if (!open) {
+    return (
+      <button type="button" onClick={onOpen} className="text-xs text-signal hover:underline">
+        Preview in page ↓
+      </button>
+    );
+  }
+
+  return (
+    <div className="border border-border rounded-xl overflow-hidden">
+      <div className="flex items-center justify-between px-3 py-2 bg-paper border-b border-border">
+        <span className="text-xs text-text-muted">Preview</span>
+        <button type="button" onClick={onClose} className="text-xs text-text-muted hover:text-text-primary">Hide</button>
+      </div>
+      {err ? (
+        <p className="p-4 text-xs text-danger">{err}</p>
+      ) : blobUrl ? (
+        <iframe src={blobUrl} title="Resume" className="w-full h-[75vh]" />
+      ) : (
+        <p className="p-4 text-xs text-text-muted">Loading preview…</p>
       )}
     </div>
   );

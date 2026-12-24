@@ -9,8 +9,11 @@ import { generateCertId, signCertificate, verifyCertificateSignature, generateCe
 import { signApproval, verifyChain, lastSignature, keyIdForActor, SIGNATURE_ALGORITHM } from "../utils/approvalChain.js";
 import { keyFingerprint, TNTEU_KEY_ID } from "../utils/keyring.js";
 import { pushNotification } from "../utils/notify.js";
+import { applyCollegeScope } from "../middleware/auth.js";
 
 const API_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+const STORAGE_ROOT = path.resolve(API_ROOT, "storage");
+const ALLOWED_CERT_TYPES = new Set(["bonafide", "completion", "attendance", "character", "merit"]);
 
 // A merit certificate asserts academic distinction, so it carries a threshold
 // the server checks against published results — a student cannot request one
@@ -75,6 +78,9 @@ export async function requestCertificate(req, res) {
   const studentId = req.user.userId;
   const { type, purpose, notes } = req.body;
   if (!type || !purpose) return res.status(400).json({ error: "type and purpose are required" });
+  if (!ALLOWED_CERT_TYPES.has(type)) {
+    return res.status(400).json({ error: `Invalid certificate type. Allowed: ${[...ALLOWED_CERT_TYPES].join(", ")}` });
+  }
 
   const student = await User.findOne({ userId: studentId }).select("collegeId institutionId name").lean();
   if (!student) return res.status(404).json({ error: "Student record not found" });
@@ -120,7 +126,9 @@ export async function requestCertificate(req, res) {
 }
 
 function notifyRole(collegeId, roles, payload) {
-  return User.find({ collegeId, role: { $in: roles } })
+  const filter = { role: { $in: roles } };
+  if (collegeId) filter.collegeId = collegeId;
+  return User.find(filter)
     .select("userId")
     .lean()
     .then((users) =>
@@ -199,20 +207,28 @@ export async function listCertificateRequests(req, res) {
 export async function listStudentCertificateRequests(req, res) {
   const { studentId } = req.params;
   const isSelf = req.user.userId === studentId;
-  const isPrivileged = ["college_admin", "tnteu_admin", "admin", "superadmin"].includes(req.user.role);
+  const isTnteu = req.user.role === "tnteu_admin";
+  const isCollegeAdmin = ["college_admin", "college_coordinator"].includes(req.user.role);
+  const callerCollege = req.user.collegeId || req.user.institutionId;
 
-  if (!isSelf && !isPrivileged) {
-    if (req.user.role !== "faculty") {
-      return res.status(403).json({ error: "Forbidden" });
+  if (!isSelf && !isTnteu) {
+    const student = await User.findOne({ userId: studentId }).select("departmentId collegeId institutionId").lean();
+    const studentCollege = student?.collegeId || student?.institutionId;
+    if (!student || !callerCollege || studentCollege !== callerCollege) {
+      return res.status(403).json({ error: "Forbidden: cross-college access denied" });
     }
-
-    const student = await User.findOne({ userId: studentId }).select("departmentId institutionId");
-    if (!student || student.departmentId !== req.user.departmentId || student.institutionId !== req.user.institutionId) {
-      return res.status(403).json({ error: "Forbidden: faculty can only view students in their department" });
+    if (!isCollegeAdmin) {
+      if (req.user.role !== "faculty") {
+        return res.status(403).json({ error: "Forbidden" });
+      }
+      if (student.departmentId !== req.user.departmentId) {
+        return res.status(403).json({ error: "Forbidden: faculty can only view students in their department" });
+      }
     }
   }
 
-  const requests = await CertificateRequest.find({ studentId })
+  const filter = isSelf || isTnteu ? { studentId } : applyCollegeScope({ studentId }, req);
+  const requests = await CertificateRequest.find(filter)
     .sort({ createdAt: -1 })
     .populate("certificateId", "certId pdfPath status revocationType supersedes supersededBy issuedAt");
 
@@ -490,15 +506,23 @@ export async function downloadCertificate(req, res) {
   if (!cert) return res.status(404).json({ error: "Certificate not found" });
 
   const isOwner = req.user?.userId === cert.studentId;
-  const isPrivileged = ["college_admin", "tnteu_admin", "admin", "superadmin"].includes(req.user?.role);
-  if (!isOwner && !isPrivileged) {
-    if (req.user?.role !== "faculty") {
-      return res.status(403).json({ error: "Forbidden" });
-    }
+  const isTnteu = req.user?.role === "tnteu_admin";
+  const isCollegeAdmin = ["college_admin", "college_coordinator"].includes(req.user?.role);
+  const callerCollege = req.user?.collegeId || req.user?.institutionId;
+  const certCollege = cert.collegeId || cert.institutionId;
 
-    const student = await User.findOne({ userId: cert.studentId }).select("departmentId institutionId");
-    if (!student || student.departmentId !== req.user.departmentId || student.institutionId !== req.user.institutionId) {
-      return res.status(403).json({ error: "Forbidden: faculty can only access certificates in their department" });
+  if (!isOwner && !isTnteu) {
+    if (!callerCollege || certCollege !== callerCollege) {
+      return res.status(403).json({ error: "Forbidden: cross-college access denied" });
+    }
+    if (!isCollegeAdmin) {
+      if (req.user?.role !== "faculty") {
+        return res.status(403).json({ error: "Forbidden" });
+      }
+      const student = await User.findOne({ userId: cert.studentId }).select("departmentId collegeId institutionId").lean();
+      if (!student || student.departmentId !== req.user.departmentId) {
+        return res.status(403).json({ error: "Forbidden: faculty can only access certificates in their department" });
+      }
     }
   }
 
@@ -513,9 +537,11 @@ export async function downloadCertificate(req, res) {
   await cert.save();
 
   // Resolve against the API root rather than the process working directory,
-  // which is not guaranteed to be the same thing depending on how the server
-  // was started.
+  // and verify the path stays inside storage/.
   const physicalPath = path.resolve(API_ROOT, cert.pdfPath.replace(/^\/+/, ""));
+  if (!physicalPath.startsWith(STORAGE_ROOT + path.sep)) {
+    return res.status(400).json({ error: "Invalid certificate file path" });
+  }
 
   if (!fs.existsSync(physicalPath)) {
     // Very likely on a host with an ephemeral filesystem: the database row
@@ -636,7 +662,7 @@ export async function verifyCertificate(req, res) {
 export async function revokeCertificate(req, res) {
   const { certId } = req.params;
   const { reason } = req.body;
-  const cert = await Certificate.findOne({ certId });
+  const cert = await Certificate.findOne(applyCollegeScope({ certId }, req));
   if (!cert) return res.status(404).json({ error: "Certificate not found" });
   if (cert.status === "revoked") return res.status(409).json({ error: "Certificate already revoked" });
 

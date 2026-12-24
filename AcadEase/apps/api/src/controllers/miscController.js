@@ -22,6 +22,7 @@ import {
   normalizeAudiences,
 } from "../models/index.js";
 import { verifyAccessToken } from "../utils/jwt.js";
+import { applyCollegeScope } from "../middleware/auth.js";
 import { validateUploadedFile } from "../utils/fileSecurity.js";
 import { registerNotificationStream, unregisterNotificationStream } from "../utils/notify.js";
 
@@ -102,6 +103,9 @@ export function streamNotifications(req, res) {
 
   try {
     const payload = verifyAccessToken(token);
+    if (payload.typ === "applicant") {
+      return res.status(403).json({ error: "Applicant accounts can only access the admission portal" });
+    }
     res.setHeader("Content-Type", "text/event-stream");
     res.setHeader("Cache-Control", "no-cache, no-transform");
     res.setHeader("Connection", "keep-alive");
@@ -161,7 +165,12 @@ export async function updateMe(req, res) {
   if (name) user.name = name.trim();
   if (phone !== undefined) user.phone = phone.trim();
   if (enrollmentNumber !== undefined && user.role === "student") user.enrollmentNumber = enrollmentNumber.trim();
-  if (newPassword) user.passwordHash = await bcrypt.hash(newPassword, 12);
+  if (newPassword) {
+    if (String(newPassword).length < 8) {
+      return res.status(400).json({ error: "New password must be at least 8 characters" });
+    }
+    user.passwordHash = await bcrypt.hash(newPassword, 12);
+  }
   if (user.role === "student") {
     if (dob !== undefined) user.dob = dob;
     if (linkedin !== undefined) user.linkedin = linkedin;
@@ -538,11 +547,15 @@ export async function processPyqPractice(req, res) {
 }
 
 export async function deleteStudyMaterial(req, res) {
-  const material = await StudyMaterial.findById(req.params.id);
+  const material = await StudyMaterial.findOne(applyCollegeScope({ _id: req.params.id }, req));
   if (!material) return res.status(404).json({ error: "Study material not found" });
 
-  const fullPath = path.join(__dirname, "../../", material.filePath);
-  if (fs.existsSync(fullPath)) fs.unlinkSync(fullPath);
+  if (material.filePath) {
+    const fullPath = path.resolve(__dirname, "../../", material.filePath);
+    if (fullPath.startsWith(studyMaterialsDir + path.sep) && fs.existsSync(fullPath)) {
+      fs.unlinkSync(fullPath);
+    }
+  }
 
   material.isActive = false;
   await material.save();
@@ -553,8 +566,9 @@ export async function deleteStudyMaterial(req, res) {
 
 // GET /api/admin/users
 export async function listUsers(req, res) {
-  const { role, departmentId } = req.query;
-  const filter = { collegeId: req.user.collegeId || req.user.institutionId };
+  const { role, departmentId, collegeId } = req.query;
+  const filter = applyCollegeScope({}, req);
+  if (req.user.role === "tnteu_admin" && collegeId) filter.collegeId = String(collegeId);
   if (role) filter.role = role;
   if (departmentId) filter.departmentId = departmentId;
   const users = await User.find(filter).select("-passwordHash -totpSecret -refreshTokenHash");
@@ -563,17 +577,38 @@ export async function listUsers(req, res) {
 
 // POST /api/admin/users
 export async function createUser(req, res) {
-  const body = req.body;
-  if (!body.userId || !body.role || !body.name || !body.email || !body.password) {
+  const {
+    userId, role, name, email, password, phone,
+    departmentId, semester, section, batchYear, enrollmentNumber,
+    designation, collegeId, institutionId, isActive,
+  } = req.body;
+  if (!userId || !role || !name || !email || !password) {
     return res.status(400).json({ error: "userId, role, name, email, password are required" });
   }
-  const passwordHash = await bcrypt.hash(body.password, 12);
+  const targetCollege = collegeId || institutionId || req.user.collegeId || req.user.institutionId;
+  const passwordHash = await bcrypt.hash(password, 12);
   const user = await User.create({
-    ...body,
+    userId,
+    role,
+    name: String(name).trim(),
+    email: String(email).trim().toLowerCase(),
+    phone,
+    departmentId,
+    semester,
+    section,
+    batchYear,
+    enrollmentNumber,
+    designation,
+    isActive: isActive !== undefined ? Boolean(isActive) : true,
     passwordHash,
-    institutionId: body.institutionId || req.user.institutionId,
+    collegeId: targetCollege,
+    institutionId: institutionId || targetCollege,
   });
-  res.status(201).json({ user: { ...user.toObject(), passwordHash: undefined } });
+  const safeUser = user.toObject();
+  delete safeUser.passwordHash;
+  delete safeUser.totpSecret;
+  delete safeUser.refreshTokenHash;
+  res.status(201).json({ user: safeUser });
 }
 
 // PATCH /api/admin/users/:id
@@ -582,9 +617,20 @@ export async function editUser(req, res) {
   const user = await User.findById(id);
   if (!user) return res.status(404).json({ error: "User not found" });
 
-  const { password, ...rest } = req.body;
-  Object.assign(user, rest);
-  if (password) user.passwordHash = await bcrypt.hash(password, 12);
+  const allowed = [
+    "name", "email", "phone", "role", "departmentId", "semester",
+    "section", "batchYear", "enrollmentNumber", "designation",
+    "collegeId", "institutionId", "isActive", "totpEnabled",
+  ];
+  for (const field of allowed) {
+    if (req.body[field] !== undefined) user[field] = req.body[field];
+  }
+  if (req.body.password) {
+    if (String(req.body.password).length < 8) {
+      return res.status(400).json({ error: "Password must be at least 8 characters" });
+    }
+    user.passwordHash = await bcrypt.hash(req.body.password, 12);
+  }
   await user.save();
 
   res.json({ message: "User updated" });
@@ -671,7 +717,10 @@ export async function bulkImportUsers(req, res) {
 // GET /api/admin/dashboard
 export async function getAdminDashboard(req, res) {
   const departmentId = req.user.departmentId;
-  const institutionId = req.user.institutionId;
+  const isTnteu = req.user.role === "tnteu_admin";
+  const collegeScope = applyCollegeScope({}, req);
+  const instFilter = isTnteu ? {} : { institutionId: req.user.institutionId || req.user.collegeId };
+  const deptFilter = departmentId ? { departmentId } : {};
 
   const today = new Date();
   today.setHours(0, 0, 0, 0);
@@ -681,22 +730,27 @@ export async function getAdminDashboard(req, res) {
     pendingCertificates, pendingGrievances,
     todaysAttendance,
   ] = await Promise.all([
-    User.countDocuments({ role: "student", institutionId }),
-    User.countDocuments({ role: "faculty", institutionId }),
-    CertificateRequest.countDocuments({ status: "pending" }),
-    Grievance.countDocuments({ departmentId, status: { $in: ["Open", "In Review"] } }),
-    AttendanceRecord.find({ date: { $gte: today } }),
+    User.countDocuments({ role: "student", ...instFilter }),
+    User.countDocuments({ role: "faculty", ...instFilter }),
+    CertificateRequest.countDocuments({ status: "pending", ...collegeScope }),
+    Grievance.countDocuments({ ...collegeScope, ...deptFilter, status: { $in: ["Open", "In Review"] } }),
+    AttendanceRecord.find({ ...collegeScope, date: { $gte: today } }),
   ]);
 
-  const courses = await Course.find({ departmentId });
+  const courses = await Course.find({ ...instFilter, ...deptFilter });
   const assessmentsPending = await Assessment.countDocuments({
+    ...collegeScope,
     courseId: { $in: courses.map((c) => c.courseId) },
     marksPublished: false,
   });
 
-  const records = await AttendanceRecord.find({ status: { $ne: "holiday" } });
-  const deptStudents = await User.find({ role: "student", departmentId });
+  const deptStudents = await User.find({ role: "student", ...instFilter, ...deptFilter }).select("userId");
   const studentIds = new Set(deptStudents.map((s) => s.userId));
+  const records = await AttendanceRecord.find({
+    ...collegeScope,
+    studentId: { $in: [...studentIds] },
+    status: { $ne: "holiday" },
+  });
 
   const perStudent = {};
   for (const r of records) {
@@ -709,10 +763,9 @@ export async function getAdminDashboard(req, res) {
   const avgAttendance = percentages.length ? percentages.reduce((a, b) => a + b, 0) / percentages.length : 0;
   const chronicAbsentees = Object.entries(perStudent).filter(([, s]) => s.total && s.attended / s.total < 0.65).length;
 
-  // Recent grievances
-  const recentGrievances = await Grievance.find({ departmentId }).sort({ createdAt: -1 }).limit(5);
-  // Recent certificate requests
-  const recentCertRequests = await CertificateRequest.find().sort({ createdAt: -1 }).limit(5);
+  // Recent grievances & certificate requests scoped to the caller's college
+  const recentGrievances = await Grievance.find({ ...collegeScope, ...deptFilter }).sort({ createdAt: -1 }).limit(5);
+  const recentCertRequests = await CertificateRequest.find(collegeScope).sort({ createdAt: -1 }).limit(5);
 
   res.json({
     totalStudents,
@@ -732,21 +785,24 @@ export async function getAdminDashboard(req, res) {
 export async function getStudentProfile(req, res) {
   const { userId } = req.params;
   const isSelf = req.user.userId === userId;
-  const isPrivileged = ["college_admin", "tnteu_admin", "admin", "superadmin"].includes(req.user.role);
+  const isTnteu = req.user.role === "tnteu_admin";
+  const isCollegeAdmin = ["college_admin", "college_coordinator"].includes(req.user.role);
 
-  if (!isSelf && !isPrivileged && req.user.role !== "faculty") {
+  if (!isSelf && !isTnteu && !isCollegeAdmin && req.user.role !== "faculty") {
     return res.status(403).json({ error: "Forbidden" });
   }
 
   const student = await User.findOne({ userId }).select("-passwordHash -totpSecret -refreshTokenHash");
   if (!student) return res.status(404).json({ error: "Student not found" });
 
-  if (req.user.role === "faculty" && student.departmentId !== req.user.departmentId) {
-    return res.status(403).json({ error: "Forbidden: faculty can only access students in their department" });
+  const callerCollege = req.user.collegeId || req.user.institutionId;
+  const studentCollege = student.collegeId || student.institutionId;
+  if (!isSelf && !isTnteu && (!callerCollege || studentCollege !== callerCollege)) {
+    return res.status(403).json({ error: "Forbidden: cross-institution access denied" });
   }
 
-  if (req.user.role === "faculty" && student.institutionId !== req.user.institutionId) {
-    return res.status(403).json({ error: "Forbidden: cross-institution access denied" });
+  if (req.user.role === "faculty" && student.departmentId !== req.user.departmentId) {
+    return res.status(403).json({ error: "Forbidden: faculty can only access students in their department" });
   }
 
   const records = await AttendanceRecord.find({ studentId: userId, status: { $ne: "holiday" } });
@@ -810,9 +866,14 @@ export async function createDepartment(req, res) {
 // PATCH /api/admin/departments/:id
 export async function updateDepartment(req, res) {
   const { Department } = await import("../models/index.js");
-  const dept = await Department.findById(req.params.id);
+  const filter = req.user.role === "tnteu_admin"
+    ? { _id: req.params.id }
+    : { _id: req.params.id, institutionId: req.user.institutionId || req.user.collegeId };
+  const dept = await Department.findOne(filter);
   if (!dept) return res.status(404).json({ error: "Department not found" });
-  Object.assign(dept, req.body);
+  for (const field of ["name", "code", "hodId"]) {
+    if (req.body[field] !== undefined) dept[field] = req.body[field];
+  }
   await dept.save();
   res.json({ department: dept });
 }
@@ -845,16 +906,25 @@ export async function createCourse(req, res) {
 
 // PATCH /api/admin/courses/:id
 export async function updateCourse(req, res) {
-  const course = await Course.findById(req.params.id);
+  const filter = req.user.role === "tnteu_admin"
+    ? { _id: req.params.id }
+    : { _id: req.params.id, institutionId: req.user.institutionId || req.user.collegeId };
+  const course = await Course.findOne(filter);
   if (!course) return res.status(404).json({ error: "Course not found" });
-  Object.assign(course, req.body);
+  for (const field of ["name", "departmentId", "semester", "section", "facultyId", "academicYear"]) {
+    if (req.body[field] !== undefined) course[field] = req.body[field];
+  }
   await course.save();
   res.json({ course });
 }
 
 // DELETE /api/admin/courses/:id
 export async function deleteCourse(req, res) {
-  await Course.findByIdAndDelete(req.params.id);
+  const filter = req.user.role === "tnteu_admin"
+    ? { _id: req.params.id }
+    : { _id: req.params.id, institutionId: req.user.institutionId || req.user.collegeId };
+  const deleted = await Course.findOneAndDelete(filter);
+  if (!deleted) return res.status(404).json({ error: "Course not found" });
   res.json({ message: "Course deleted" });
 }
 
@@ -977,11 +1047,15 @@ export async function listMyCirculars(req, res) {
 
 // GET /api/admin/reports/attendance  — per-student attendance summary for dept
 export async function getAttendanceReport(req, res) {
-  const { AttendanceRecord, Enrollment } = await import("../models/index.js");
+  const { AttendanceRecord } = await import("../models/index.js");
   const departmentId = req.query.departmentId || req.user.departmentId;
-  const students = await User.find({ role: "student", departmentId }).select("userId name enrollmentNumber semester section");
+  const studentFilter = applyCollegeScope({ role: "student" }, req);
+  if (departmentId) studentFilter.departmentId = departmentId;
+  const students = await User.find(studentFilter).select("userId name enrollmentNumber semester section");
   const studentIds = students.map((s) => s.userId);
-  const records = await AttendanceRecord.find({ studentId: { $in: studentIds }, status: { $ne: "holiday" } });
+  const records = await AttendanceRecord.find(
+    applyCollegeScope({ studentId: { $in: studentIds }, status: { $ne: "holiday" } }, req)
+  );
 
   const perStudent = {};
   for (const r of records) {
@@ -1012,7 +1086,11 @@ export async function getAttendanceReport(req, res) {
 export async function getMarksReport(req, res) {
   const { Assessment, Marks } = await import("../models/index.js");
   const departmentId = req.query.departmentId || req.user.departmentId;
-  const courses = await Course.find({ departmentId });
+  const courseFilter = req.user.role === "tnteu_admin"
+    ? {}
+    : { institutionId: req.user.institutionId || req.user.collegeId };
+  if (departmentId) courseFilter.departmentId = departmentId;
+  const courses = await Course.find(courseFilter);
   const report = await Promise.all(
     courses.map(async (c) => {
       const assessments = await Assessment.find({ courseId: c.courseId, marksPublished: true });
@@ -1058,6 +1136,13 @@ export async function getLeaderboard(req, res) {
 // GET /api/gamification/xp/:studentId
 export async function getStudentXp(req, res) {
   const { studentId } = req.params;
+  if (req.user.role === "student" && req.user.userId !== studentId) {
+    return res.status(403).json({ error: "Forbidden: students can only view their own XP" });
+  }
+  if (req.user.role !== "tnteu_admin" && req.user.userId !== studentId) {
+    const student = await User.findOne(applyCollegeScope({ userId: studentId }, req)).select("userId").lean();
+    if (!student) return res.status(404).json({ error: "Student not found" });
+  }
   const events = await XpLedger.find({ studentId }).sort({ createdAt: -1 });
   const totalXp = events.reduce((sum, e) => sum + e.points, 0);
 

@@ -1,6 +1,6 @@
 import { useEffect, useState, useRef } from "react";
 import { ClipboardList, Upload, Users, FileText, ExternalLink, AlertTriangle, Send } from "lucide-react";
-import api from "../../api/client.js";
+import api, { openAuthorizedFile } from "../../api/client.js";
 import AppShell from "../../components/layout/AppShell.jsx";
 import Card from "../../components/ui/Card.jsx";
 import Button from "../../components/ui/Button.jsx";
@@ -24,8 +24,6 @@ export default function FacultyResultEntry() {
   // Rejected results for this faculty
   const [rejectedResults, setRejectedResults] = useState([]);
   const [submittingReview, setSubmittingReview] = useState(null); // studentId being submitted
-
-  const apiBase = (import.meta.env.VITE_API_BASE_URL || "http://localhost:5000/api").replace(/\/api$/, "");
 
   async function loadAssessments() {
     try {
@@ -313,15 +311,14 @@ export default function FacultyResultEntry() {
                           <td className="px-3 py-2 font-mono text-xs text-text-muted">{entry.enrollmentNumber}</td>
                           <td className="px-3 py-2 text-center">
                             {entry.resumePath ? (
-                              <a
-                                href={`${apiBase}/${entry.resumePath}`}
-                                target="_blank"
-                                rel="noreferrer"
+                              <button
+                                type="button"
+                                onClick={() => openAuthorizedFile(entry.resumePath).catch(() => showToast("Failed to open resume.", "error"))}
                                 title="View resume"
                                 className="inline-flex items-center justify-center text-signal hover:text-signal/80"
                               >
                                 <FileText size={15} />
-                              </a>
+                              </button>
                             ) : (
                               <span className="text-xs text-text-muted">—</span>
                             )}
