@@ -52,7 +52,6 @@ const NAV_BY_ROLE = {
     { to: "/admin/study-materials", label: "Study Materials", icon: BookOpen },
     { to: "/admin/circulars",    label: "Circulars",    icon: Megaphone },
     { to: "/admin/reports",      label: "Reports",      icon: BarChart2 },
-    { to: "/admin/analytics",    label: "University Analytics", icon: BarChart2 },
   ],
   // TNTEU — the regulator, not a college office. The verification queue leads
   // because it is the primary workspace; the day-to-day academic modules
@@ -63,7 +62,6 @@ const NAV_BY_ROLE = {
     { to: "/admin/verification",           label: "Verification",  icon: ShieldCheck },
     { to: "/admin/admissions/applicants",  label: "Applicants",    icon: UserCheck },
     { to: "/admin/university-requests",    label: "College Requests", icon: Landmark },
-    { to: "/admin/analytics",    label: "Analysis",     icon: BarChart2 },
     { to: "/admin/umis",         label: "Student Data", icon: Database },
     { to: "/admin/circulars",    label: "Circulars",    icon: Megaphone },
     { to: "/admin/certificates", label: "Certificates", icon: FileBadge },

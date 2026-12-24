@@ -148,7 +148,9 @@ export default function CertVerify() {
             Certificate ID: <span className="font-mono text-text-secondary">{certId}</span>
           </p>
           <p className="text-xs text-text-muted text-center mt-1">
-            Verified by AcadEase · SKCET, Coimbatore
+            {result?.institutionId
+              ? `Verified by AcadEase · ${result.institutionId}`
+              : "Verified by AcadEase"}
           </p>
         </div>
       </div>

@@ -60,7 +60,12 @@ export default function AdminCertificates() {
     setProcessing(id + "approve");
     try {
       await api.patch(`/certificates/request/${id}/approve`);
-      showToast("Certificate approved and PDF generated.", "success");
+      showToast(
+        isTnteu
+          ? "Counter-signed and certificate PDF generated."
+          : "Approved and forwarded to TNTEU.",
+        "success"
+      );
       await load();
     } catch (err) {
       showToast(err.response?.data?.error || "Approval failed.", "error");

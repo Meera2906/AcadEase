@@ -116,7 +116,7 @@ export default function StudentAttendance() {
     }
   }
 
-  const belowThreshold = summary?.subjects?.filter((s) => s.percentage < 75) || [];
+  const belowThreshold = summary?.subjects?.filter((s) => s.total > 0 && s.percentage < 75) || [];
 
   return (
     <AppShell>
@@ -166,9 +166,11 @@ export default function StudentAttendance() {
                       <div className="min-w-0 flex-1">
                         <p className="font-semibold text-text-primary truncate">{s.courseName}</p>
                         <p className="text-xs text-text-muted mt-0.5">{s.attended} / {s.total} classes</p>
-                        {s.percentage < 75 && (
+                        {s.total === 0 ? (
+                          <p className="text-xs text-text-muted mt-1">No classes recorded yet</p>
+                        ) : s.percentage < 75 ? (
                           <p className="text-xs text-danger font-medium mt-1">⚠ Below 75%</p>
-                        )}
+                        ) : null}
                       </div>
                       {absents.length > 0 && (
                         <button
