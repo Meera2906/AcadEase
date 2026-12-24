@@ -149,8 +149,12 @@ export async function checkStorageAuthorization(user, { folder, dbPath }) {
         .lean();
       if (!mat) return { ok: false, status: 404, error: "File not found" };
       if (isTnteu) return { ok: true };
-      const matCollege = mat.collegeId || mat.institutionId;
-      if (!sameCollege(user, matCollege)) {
+      // Match by collegeId when present; fall back to institutionId only for
+      // legacy study materials that predate collegeId.
+      const allowedTenant = mat.collegeId
+        ? sameCollege(user, mat.collegeId)
+        : Boolean(user.institutionId && mat.institutionId && user.institutionId === mat.institutionId);
+      if (!allowedTenant) {
         return { ok: false, status: 403, error: "Forbidden" };
       }
       if (user.role === "student" && !["all", "students"].includes(mat.audience)) {

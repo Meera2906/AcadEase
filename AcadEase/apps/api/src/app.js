@@ -20,6 +20,7 @@ import admissionRoutes from "./routes/admissionRoutes.js";
 import applicantRoutes from "./routes/applicantRoutes.js";
 import universityRequestRoutes from "./routes/universityRequestRoutes.js";
 import miscRoutes from "./routes/miscRoutes.js";
+import { streamNotifications } from "./controllers/miscController.js";
 import { notFound, errorHandler } from "./middleware/errorHandler.js";
 
 const app = express();
@@ -157,6 +158,9 @@ app.use("/api/applicant", applicantRoutes);
 // that router's requireAuth, so anyone without a login got "Missing access
 // token" — which defeats the entire point of a publicly verifiable certificate.
 app.use("/api/certificates", certificateRoutes);
+// Mounted ahead of the "/api" catch-all routers so assessmentRoutes's
+// router-level requireAuth does not intercept EventSource's ?access_token=.
+app.get("/api/notifications/stream", streamNotifications);
 app.use("/api/attendance", attendanceRoutes);
 app.use("/api", assessmentRoutes); // exposes /api/assessments/*, /api/marks/*, /api/results/*
 app.use("/api/grievances", grievanceRoutes);
